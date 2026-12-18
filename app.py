@@ -12,9 +12,10 @@ def load_model():
     tokenizer = AutoTokenizer.from_pretrained(model_name)
     model = AutoModelForCausalLM.from_pretrained(
         model_name,
-        torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
-        device_map="auto"
+        dtype=torch.float16 if torch.cuda.is_available() else torch.bfloat16,
+        low_cpu_mem_usage=True,
     )
+    model.eval()
     return tokenizer, model
 
 tokenizer, model = load_model()
@@ -36,18 +37,22 @@ if prompt := st.chat_input("Message Yamta..."):
 
     with st.chat_message("assistant"):
         messages = st.session_state.messages.copy()
-        inputs = tokenizer.apply_chat_template(
-            messages, return_tensors="pt", add_generation_prompt=True
-        ).to(model.device)
+        prompt_text = tokenizer.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=True
+        )
+        inputs = tokenizer(prompt_text, return_tensors="pt").to(model.device)
 
-        outputs = model.generate(
-            inputs,
-            max_new_tokens=512,
+        with st.spinner("Thinking..."), torch.no_grad():
+          outputs = model.generate(
+            **inputs,
+            max_new_tokens=256,
             temperature=0.7,
             do_sample=True,
             pad_token_id=tokenizer.eos_token_id
+          )
+        response = tokenizer.decode(
+            outputs[0][inputs["input_ids"].shape[-1]:], skip_special_tokens=True
         )
-        response = tokenizer.decode(outputs[0][inputs.shape[-1]:], skip_special_tokens=True)
         st.write(response)
 
     st.session_state.messages.append({"role": "assistant", "content": response})
