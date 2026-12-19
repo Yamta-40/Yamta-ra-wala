@@ -86,7 +86,8 @@ def to_contents(history):
 def friendly_error(e):
     err = str(e)
     if "429" in err or "RESOURCE_EXHAUSTED" in err:
-        return "⏳ Free usage limit reached. Please wait a minute and try again."
+        return ("⏳ Google says the free quota is used up for this key/model "
+                "(or is 0). Details: " + err[:300])
     return f"⚠️ Something went wrong: {err[:200]}"
 
 
@@ -121,11 +122,21 @@ def extract_sources(response):
 
 
 def draft_answer(history, search):
-    tools = [types.Tool(google_search=types.GoogleSearch())] if search else None
-    config = types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT, tools=tools)
-    resp = retry(lambda c: c.models.generate_content(
-        model=MODEL, contents=to_contents(history), config=config))
-    return resp.text or "", extract_sources(resp)
+    def run(with_search):
+        tools = [types.Tool(google_search=types.GoogleSearch())] if with_search else None
+        config = types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT, tools=tools)
+        resp = retry(lambda c: c.models.generate_content(
+            model=MODEL, contents=to_contents(history), config=config))
+        return resp.text or "", extract_sources(resp)
+
+    if search:
+        try:
+            return run(True)
+        except Exception as e:
+            if not is_quota_error(e):
+                raise
+            st.toast("Search quota hit, answering without web search.")
+    return run(False)
 
 
 def stream_proofread(question, draft, sources):
